@@ -1,0 +1,46 @@
+// 장애 대응 시나리오의 모양과 ERP 조회(규칙 엔진·사전·평가)를 확인한다. 사용: node test/labs.mjs [v]
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+const require = createRequire(import.meta.url), Ora = require('../src/ora.js'), Incident = require('../src/incident-data.js'), Erp = require('../src/erp-data.js');
+let fails = 0;
+const eq = (n, a, b) => { const ok = JSON.stringify(a) === JSON.stringify(b); if (!ok) fails++; if (!ok || process.argv[2]) console.log(ok ? 'OK  ' : 'FAIL', n, ok ? '' : JSON.stringify(a) + ' ≠ ' + JSON.stringify(b)); };
+for (const s of Incident.list) eq(s.id + ' 시나리오', Incident.check(s), []);
+eq('빈 시나리오는 걸러짐', Incident.check({}).length > 3, true);
+
+const db = Ora.open(await require('../vendor/sql-wasm.js')({ wasmBinary: fs.readFileSync(new URL('../vendor/sql-wasm.wasm', import.meta.url)), useOldExtensionFunctions: false }));
+db.load(Erp.problem.tables);
+const run = s => { try { return db.run(Ora.split(Erp.ready(s))[0].toks); } catch (e) { return { err: e.message + ' ' + (e.ko || '') }; } };
+const mine = [['synonym', '외상값', { to: '미지급금' }], ['synonym', '업체', { to: '거래처' }], ['synonym', '출장비', { to: '여비교통비' }], ['filter', '수도권', { table: 'VENDOR', where: "REGION IN ('서울', '경기')" }], ['filter', '법카', { table: 'SLIP', where: "PAY_TYPE = '법인카드'" }]].map(([kind, term, o], i) => ({ id: 'M' + i, kind, term, ...o }));
+const score = dict => { const no = []; for (const e of Erp.EVAL) { const w = run(e.sql), a = Erp.ask(e.q, dict), g = a.sql && run(a.sql); if (w.err || !w.rows.length || w.rows.every(r => r.every(c => c == null))) eq(e.id + ' 정답 SQL', w, '값이 있어야 함'); if (g?.err) eq(e.id + ' 만든 SQL', a.sql + g.err, ''); if (!g || !Erp.same(g, w)) { no.push(e.id); if (process.argv[2] === 'vv') console.log(e.id, e.q, a.sql, a.error, a.unknown); } } return no; };
+eq('기본 사전으로 못 푸는 것', score(Erp.dictOf()), ['Q23', 'Q24', 'Q25', 'Q26', 'Q27', 'Q28', 'Q29', 'Q30']);
+eq('다섯 개 등록한 뒤', score(Erp.dictOf(mine)), ['Q27', 'Q28', 'Q29', 'Q30']);
+for (const e of Erp.base) if (Erp.KINDS[e.kind].probe) { const r = run(Erp.KINDS[e.kind].probe(e)); eq(`${e.id} ${e.term} 확인`, r.err || r.rows[0][0] > 0, true); }
+const D = Erp.dictOf(), unk = q => Erp.ask(q, D).unknown;
+eq('모르는 말', [unk('외상값이 제일 많은 업체는?'), unk('이번 달 법카 비용'), unk('미승인 전표 몇 건'), unk('매출처별 매출')], [['외상값', '업체'], ['법카'], ['미승인'], ['매출처별']]);
+eq('못 하는 질문 안내', Erp.EVAL.filter(e => e.type === '복잡').map(e => Erp.ask(e.q, D).limits.length > 0), [true, true, true, true]);
+eq('순위를 매길 숫자를 모르면 답하지 않음', ['외상값이 제일 많은 거래처는?', '상위 3개 매출', '미지급금이 제일 많은 업체는?'].map(q => Erp.ask(q, D)).map(a => [a.sql == null, a.unknown]), [[true, ['외상값']], [true, []], [true, ['업체']]]);
+eq('뜻을 묻는 질문', [Erp.ask('미지급금이 뭐야?', D).define?.[0].id, Erp.ask('기간의 기준 뜻', D).define?.[0].kind], ['B01', 'note']);
+eq('빈 질문·엉뚱한 질문', [Erp.ask(' ', D).error != null, Erp.ask('점심 뭐 먹지', D).error != null], [true, true]);
+const one = (q, d = D) => { const a = Erp.ask(q, d), r = a.sql ? run(a.sql) : a; return r.err || r.error || r; };
+const val = s => run(s).rows;
+eq('띄어쓰기', one('거래처 별 지급 금액').rows, one('거래처별 지급액').rows);
+eq('평균은 묶어도', one('부서별 평균 비용').rows.length, 5);
+eq('두 이름', one('영업1팀과 영업2팀 비용').rows, val("SELECT SUM(AMOUNT) FROM SLIP WHERE STATUS='승인' AND DEPT_ID IN ('D110','D120')"));
+eq('특정 달', one('2025년 5월 매출').rows, val("SELECT SUM(AMOUNT) FROM RECEIVABLE WHERE TO_CHAR(SALE_DATE,'YYYYMM')='202505'"));
+eq('지난 분기', one('지난 분기 매출').rows, val("SELECT SUM(AMOUNT) FROM RECEIVABLE WHERE TO_CHAR(SALE_DATE,'YYYY-Q')='2026-3'"));
+eq('조인해서 센 거래처', one('연체된 미지급금이 있는 거래처는 몇 곳이야').rows, val("SELECT COUNT(DISTINCT VENDOR_ID) FROM PAYABLE WHERE DUE_DATE < DATE '2026-12-26' AND AMOUNT > PAID_AMOUNT"));
+eq('연결할 수 없는 묶음', /연결할 컬럼이 없습니다/.test(one('계정과목별 매출')), true);
+eq('쓸 수 없는 조건', /쓸 수 없습니다/.test(one('반려된 매출')), true);
+eq('내 뜻이 먼저', one('비용은?', Erp.dictOf([{ id: 'M9', kind: 'metric', term: '비용', table: 'SLIP', expr: 'AMOUNT', agg: 'MAX' }])).rows, val('SELECT MAX(AMOUNT) FROM SLIP'));
+eq('새 묶는 기준', one('결제수단별 비용', Erp.dictOf([{ id: 'M9', kind: 'dim', term: '결제수단', table: 'SLIP', expr: 'pay_type' }])).rows.length, 2);
+eq('서로 가리키는 같은 말', typeof one('가가 나나', Erp.dictOf([{ id: 'M1', kind: 'synonym', term: '가가', to: '나나' }, { id: 'M2', kind: 'synonym', term: '나나', to: '가가' }])), 'string');
+eq('기본 뜻 끄기', Erp.ask('총 미지급금', Erp.dictOf([], ['B01'])).unknown, ['미지급금']);
+const add = (o, m = []) => { const e = Erp.clean({ id: 'N', also: [], ...o }); return e ? Erp.refuse(e, m, Erp.dictOf(m)) : '모양'; };
+eq('등록 확인', [add({ kind: 'synonym', term: '외상값', to: '미지급금' }), add({ kind: 'synonym', term: '외상값', to: '없는말' }) !== '', add({ kind: 'dim', term: '월별 합', table: 'SLIP', expr: 'STATUS' }) !== '', add({ kind: 'note', term: '마감', say: '매월 5일' }), add({ kind: 'metric', term: '수량', table: 'NOPE', expr: '1', agg: 'SUM' }), add({ kind: '__proto__', term: '가' }), add({ kind: 'synonym', term: '외상값', to: '미지급금' }, [{ id: 'M1', kind: 'synonym', term: '외상값', to: '매입' }]) !== ''], ['', true, true, '', '모양', '모양', true]);
+eq('연습으로 등록하는 말이 모두 받아들여짐', mine.map(e => add(e)), mine.map(() => ''));
+eq('조회만', ['SELECT 1 FROM DUAL;', 'with x as (select 1 a from dual) select * from x', 'DELETE FROM SLIP', 'SELECT 1 FROM DUAL; SELECT 2 FROM DUAL', ''].map(s => Erp.guard(s, Ora.split) === ''), [true, true, false, false, false]);
+eq('답 나누기', Erp.answers('```sql\n-- Q01\nSELECT 1 FROM DUAL;\n```\n-- Q02 설명\nSELECT 2 FROM DUAL;'), { Q01: 'SELECT 1 FROM DUAL;', Q02: 'SELECT 2 FROM DUAL;' });
+eq('번호 없는 답', Erp.answers('```\nSELECT 1 FROM DUAL\n```', 'Q01'), { Q01: 'SELECT 1 FROM DUAL' });
+eq('붙여넣을 글', ['외상값', 'PAID_AMOUNT', '-- Q30'].every(t => Erp.prompt(Erp.EVAL, Erp.dictOf(mine)).includes(t)), true);
+console.log(fails ? fails + '건 확인 필요' : `장애 ${Incident.list.length}개, ERP 평가 ${Erp.EVAL.length}개 정상`);
+process.exitCode = fails ? 1 : 0;
