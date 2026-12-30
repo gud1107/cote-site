@@ -27,7 +27,7 @@ const api = window.localApi;   // engine.js. 서버 없이 이 브라우저 안�
 
 const store = {
   get(k, d) { try { return JSON.parse(localStorage.getItem('cote.' + k)) ?? d; } catch { return d; } },
-  set(k, v) { localStorage.setItem('cote.' + k, JSON.stringify(v)); },
+  set(k, v) { localStorage.setItem('cote.' + k, JSON.stringify(v)); window.account?.saved(k); },
   del(k) { localStorage.removeItem('cote.' + k); }
 };
 /* 자바와 SQL 중 지금 보고 있는 쪽. 목록·탐색기·화면 모양이 이 값을 따른다 */
@@ -79,7 +79,7 @@ function header(on) {
     h('a.logo', { href: '#/' }, '코테 연습장'),
     h('nav', {}, [['', '문제'], ['lab', '실습'], ['exam', '시험'], ['wrong', '오답노트'], ['records', '기록']].map(([k, t]) => h('a', { href: '#/' + k, class: on === k ? 'on' : '' }, t))),
     h('div.right', {}, skinSelect(), lpTotal() > 0 && h('span.num', {}, '랭크전 ' + lpTotal() + ' LP'),
-      x && h('button.main', { onclick: () => location.hash = '#/run' }, '진행 중인 시험으로'))
+      x && h('button.main', { onclick: () => location.hash = '#/run' }, '진행 중인 시험으로'), loginLink())
   );
 }
 
@@ -89,6 +89,11 @@ function dialog(title, ...body) {
   document.body.append(d);
   d.showModal();
   return d;
+}
+/* 일반 화면의 단축키 안내. 이클립스·골든 화면은 ide.js가 메뉴의 것까지 함께 보여 준다 */
+function keysBox() {
+  const d = dialog('단축키 (이클립스와 같음)', h('table.list', {}, h('tbody', {}, [['Ctrl+Enter, Ctrl+F11', '코드 실행'], ['Ctrl+Shift+F11', '제출'], ['Ctrl+S', '저장'], ...Keys.table()].map(([k, t]) => h('tr', {}, h('td', {}, t), h('td.num', {}, k))))), h('div.foot', {}, h('button.main', { onclick: () => d.close() }, '닫기')));
+  d.addEventListener('close', () => setTimeout(() => page?.cm.focus()));
 }
 function ask(title, text, yes) {
   return new Promise(res => {
@@ -145,7 +150,7 @@ function listPage() {
   put(app, h('div.page', {},
     h('h1', {}, '문제'),
     !window.ide && h('div.langs', { role: 'group', 'aria-label': '언어' }, [['java', 'Java'], ['sql', 'SQL']].map(([k, t]) => h('button', { class: lang() === k ? 'on' : '', 'aria-pressed': String(lang() === k), onclick: () => setLang(k) }, `${t} ${problems.filter(p => p.lang === k).length}`))),
-    h('p.lead', {}, sql ? `Oracle SQL ${all.length}문제. 제출하면 데이터를 바꿔 가며 6번 채점합니다.` : `Java ${all.length}문제. 제출하면 숨은 테스트까지 채점합니다.`),
+    h('p.lead', {}, sql ? `Oracle SQL ${all.length}문제. 제출하면 데이터를 바꿔 가며 6번 채점합니다.` : `Java ${all.length}문제. 제출하면 숨은 테스트까지 채점합니다.`, !sql && [' ', h('a', { href: '#/syntax' }, '문법이 가물가물하면 문법 10줄부터')]),
     h('div.filters.sets', { role: 'group', 'aria-label': '대비 카테고리' }, chip('모든 문제', !picked, { set: '' }), sets.map(s => chip(`${s.name} ${s.list.length}`, s === picked, { set: s.name, kit: '전체', level: 0 }))),
     picked && h('p.lead', {}, `${picked.desc} (${picked.list.filter(p => status(p.id)?.k === 'pass').length}/${picked.list.length} 통과)`),
     !picked && kits.length > 0 && h('div.filters', {}, kits.map(k => chip(k, filter.kit === k, { kit: k }))),
@@ -247,11 +252,13 @@ async function solvePage(id, x) {
     (!x || rank) && h('button', { onclick: () => help('hint') }, '힌트'),
     (!x || rank) && h('button', { onclick: () => help('answer') }, '정답·해설'),
     !x && h('button', { onclick: () => wrongBox(id) }, '오답노트'),
+    !window.ide && matchMedia('(pointer: fine)').matches && h('button', { onclick: keysBox }, '단축키'),
     saved, h('span.gap'), runBtn, subBtn)));
 
   const cm = CodeMirror(editorBox, {
     value: code, mode: sql ? 'text/x-plsql' : 'text/x-java', lineNumbers: true, indentUnit: 4, smartIndent: true, matchBrackets: true, autoCloseBrackets: true,
     extraKeys: {
+      ...Keys.map, 'Ctrl-F11': () => go(false), 'Shift-Ctrl-F11': () => go(true),
       Tab: c => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection('    ', 'end'),
       'Shift-Tab': c => c.indentSelection('subtract'),
       'Ctrl-Enter': () => go(false), 'Ctrl-S': () => save()
@@ -614,13 +621,40 @@ function resultPage(id) {
     copyLine(r.kind === 'rank' ? `코테 랭크 ${lpTotal()}LP ${r.lp >= 0 ? '+' : ''}${r.lp} (${r.results[0].id})` : `코테 ${r.title} ${r.score}점 // ${ok}/${r.results.length}문제 통과`)));
 }
 
+/* 무엇이 언제부터 얼마나 남아 있나. 저장하는 것을 늘리면 여기의 설명도 맞춘다 */
+function recordKinds() {
+  const d = account.data(), vals = o => Object.values(o || {}), sent = records.filter(r => r.type === 'submit'), exams = records.filter(r => r.type === 'exam'), fails = failsOf();
+  const labs = ['syntax', 'cards', 'tune', 'incident'].flatMap(k => vals(d['labs.' + k])), runs = d.labs['erp.runs'] || [];
+  const notes = new Set([...Object.keys(d.memo).filter(id => d.memo[id].trim()), ...Object.keys(d.wrong)]);
+  return [
+    { name: '제출', count: sent.length + '번', times: sent.map(r => r.t), keep: '제출할 때마다 점수와 걸린 시간. 개수 제한이 없습니다' },
+    { name: '시험', count: exams.length + '번', times: exams.map(r => r.t), keep: '모의고사와 랭크전이 끝날 때마다 결과와 LP' },
+    { name: '틀린 이력', count: fails.length + '건', times: fails.map(f => f.t), keep: `실행이나 제출이 틀릴 때마다 그때의 코드. 최근 ${MAX_FAILS}건까지 남습니다` },
+    { name: '내 코드', count: Object.keys(d.codes).length + '문제', keep: '문제마다 마지막에 쓴 코드 하나' },
+    { name: '메모·오답 원인', count: notes.size + '문제', keep: '문제마다 하나. 고치면 새 글로 바뀝니다' },
+    { name: '실습', count: labs.length + runs.length + '개', times: [...labs.flatMap(v => [v.t, v.see?.t, v.blind?.t, v.pass?.t, v.best?.t]), ...runs.map(r => r.t)].filter(Boolean), keep: '문법·카드·튜닝·장애 대응은 문제마다 마지막 상태, ERP는 최근 정답률 50번' }
+  ];
+}
+/* 로그인 상태가 바뀌면 판만 다시 그린다 */
+function recordScope() {
+  const at = h('div', {});
+  const draw = () => put(at, scopePanel({
+    kinds: recordKinds(), place: { online: account.online, ...account.get() }, button: 'main', login: toLogin, move: sendQr,
+    here: '화면 모양, 재고 있는 풀이 시간, 진행 중인 시험', never: '맞은 [코드 실행]. 제출해야 남습니다.'
+  }));
+  const stop = account.subscribe(() => at.isConnected ? draw() : stop());
+  draw();
+  return at;
+}
 function recordsPage() {
   header('records');
   const rs = [...records].reverse();
   const title = r => r.type === 'exam' ? h('a', { href: '#/result/' + r.exam }, r.title) : h('a', { href: '#/p/' + r.id }, byId[r.id] ? byId[r.id].title : r.id);
-  put(app, h('div.page', {}, h('h1', {}, '기록'), h('p.lead', {}, '이 브라우저에만 저장됩니다. 다른 기기로 옮기려면 내보낸 파일을 그 기기에서 가져오세요.'),
-    h('div.filters', {}, h('button', { onclick: exportFile }, '기록 내보내기'), h('button', { onclick: importFile }, '기록 가져오기')),
-    rs.length ? h('table.list', {}, h('thead', {}, h('tr', {}, ['시각', '내용', '구분', '결과', '걸린 시간'].map(t => h('th', {}, t)))),
+  put(app, h('div.page', {}, h('h1', {}, '기록'), recordScope(),
+    account.box({ main: 'main', link: 'mini', note: 'dim' }),
+    h('h2', {}, '기록 옮기기'), h('p.lead', {}, '로그인하지 않은 기기로 옮기려면 [QR로 보내기]를 누르고 휴대폰 카메라로 찍으세요. 이 PC에 인터넷이 없어도 됩니다. 글로 옮기려면 [기록 복사]를 누르고 다른 기기의 [기록 붙여넣기]에 넣으세요. 여러 번 해도 겹치지 않습니다.'),
+    h('div.filters', { 'data-records': '' }, h('button.main', { onclick: sendQr }, 'QR로 보내기'), h('button', { onclick: copyRecords }, '기록 복사'), h('button', { onclick: pasteRecords }, '기록 붙여넣기'), h('button', { onclick: exportFile }, '파일로 내보내기'), h('button', { onclick: importFile }, '파일에서 가져오기')),
+    h('h2', {}, '제출과 시험'), rs.length ? h('table.list', {}, h('thead', {}, h('tr', {}, ['시각', '내용', '구분', '결과', '걸린 시간'].map(t => h('th', {}, t)))),
       h('tbody', {}, rs.slice(0, 200).map(r => h('tr', {}, h('td.num.dim', {}, r.t.slice(0, 16)), h('td', {}, title(r)),
         h('td', {}, r.type === 'exam' ? (r.kind === 'rank' ? '랭크전' : '모의고사') : r.exam ? '시험 중 제출' : '연습'),
         h('td.num', { class: r.score === 100 ? 'ok' : '' }, r.score + '점' + (r.lp ? ` (${r.lp > 0 ? '+' : ''}${r.lp} LP)` : '') + (r.type === 'submit' && r.answer ? ' (답 봄)' : r.type === 'submit' && r.hint ? ' (힌트)' : '')),
@@ -632,19 +666,52 @@ function exportFile() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
+const bringText = r => (r.records || r.codes || r.fails ? `기록 ${r.records}건, 코드 ${r.codes}개, 틀린 이력 ${r.fails}건을 가져왔습니다.` : '문제 풀이는 이미 모두 들어 있습니다.')
+  + (r.kept ? ` 양쪽 코드가 다른 문제 ${r.kept}개는 이 기기의 코드를 그대로 두었습니다.` : '');
+/* 기록을 합치고 결과를 한 줄로 알려 준다 */
+async function bringIn(text) {
+  try {
+    const r = engine.restore(await engine.unpack(text));
+    records = await api('records');
+    recordsPage();
+    return bringText(r);
+  } catch (e) { return e.message; }
+}
+async function copyRecords() {
+  await page?.flush();
+  const text = await engine.pack(), n = records.filter(r => r.type === 'submit').length;
+  const area = h('textarea.wide', { rows: 6, readonly: true, 'aria-label': '기록' }), say = h('p', { role: 'status' });
+  area.value = text;
+  /* 대화상자 바깥은 고를 수 없어서 옛 복사 방법도 이 칸으로 한다 */
+  const copy = async () => {
+    let ok = true;
+    try { await navigator.clipboard.writeText(text); } catch { area.select(); ok = document.execCommand('copy'); }
+    say.textContent = ok ? `복사했습니다. 제출 ${n}건, 글자 ${text.length.toLocaleString()}개입니다. 옵시디언 노트에 붙여 두었다가 다른 기기의 [기록 붙여넣기]에 넣으세요.` : '복사가 막혀 있습니다. 위 칸을 누르고 Ctrl+A, Ctrl+C를 누르세요.';
+  };
+  const d = dialog('기록 복사', area, say, h('div.foot', {}, h('button', { onclick: () => d.close() }, '닫기'), h('button.main', { onclick: copy }, '다시 복사')));
+  await copy();
+}
+function pasteRecords() {
+  const area = h('textarea.wide', { rows: 6, 'aria-label': '복사해 온 기록', placeholder: 'COTE1. 로 시작하는 줄을 통째로 붙여 넣으세요. 앞뒤에 다른 글이 있어도 됩니다.' }), say = h('p', { role: 'status' });
+  const d = dialog('기록 붙여넣기', area, say, h('div.foot', {}, h('button', { onclick: () => d.close() }, '닫기'), h('button.main', { onclick: async () => { say.textContent = await bringIn(area.value); } }, '합치기')));
+  area.focus();
+}
 function importFile() {
   const f = h('input', { type: 'file', accept: '.json,application/json' });
   f.addEventListener('change', async () => {
-    let msg;
-    try {
-      const r = engine.restore(await f.files[0].text());
-      records = await api('records');
-      recordsPage();
-      msg = `기록 ${r.records}건, 코드 ${r.codes}개, 틀린 이력 ${r.fails}건을 가져왔습니다.`;
-    } catch (e) { msg = e.message; }
+    const msg = await bringIn(await f.files[0].text());
     const d = dialog('기록 가져오기', h('p', {}, msg), h('div.foot', {}, h('button.main', { onclick: () => d.close() }, '확인')));
   });
   f.click();
+}
+
+/* 계정에서 기록을 받은 뒤 화면을 맞춘다. 시험 중이거나 고치던 코드가 있으면 화면은 그대로 둔다 */
+function refresh() {
+  records = store.get('records', []);
+  const at = location.hash.split('/')[1];
+  if (at === 'run' || at === 'in' || document.querySelector('dialog, .card-run')) return;
+  if (page && (page.dirty?.() || store.get('code.' + page.id, null) === page.cm?.getValue())) return;
+  if (app.childElementCount) route();
 }
 
 // ---------------------------------------------------------------- 길 찾기
@@ -676,6 +743,7 @@ async function route() {
     else if (a === 'lab') labPage();
     else if (a === 'exam') examPage();
     else if (a === 'result') resultPage(b);
+    else if (a === 'in') await receiveQr(b);
     else if (a === 'records') recordsPage();
     else if (a === 'wrong') wrongPage(b === 'log');
     else listPage();
@@ -710,5 +778,7 @@ window.startIde?.();   // 회사용 파일과, 웹에서 IDE 모양을 고른 �
     byId = Object.fromEntries(problems.map(p => [p.id, p]));
     records = await api('records');
     route();
+    account.start();
+    account.subscribe(() => { const a = topbar.querySelector('.login'); if (a) a.textContent = account.get().name || '로그인'; });
   } catch (e) { put(app, h('div.page', {}, h('p.no', {}, e.message))); }
 })();

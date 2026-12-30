@@ -1,5 +1,5 @@
 async (page) => {
-  // SQL 문제와 골든 화면 확인. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project
+  // SQL 문제와 골든 화면 확인. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project/옵시디언관리대상
   const log = [], C = 'http://127.0.0.1:8399/cote-site/dist/company/index.html', W = 'http://127.0.0.1:8399/cote-site/dist/web/index.html';
   page.on('pageerror', e => log.push('PAGEERROR ' + e.message));
   page.setDefaultTimeout(30000);

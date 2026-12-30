@@ -1,5 +1,5 @@
 'use strict';
-/* 실습 묶음. SQL 튜닝·장애 대응·ERP 조회가 여기에 등록된다. 메뉴, 실습 첫 화면, 탐색기, 이전·다음, 기록 옮기기가 모두 이 목록을 돈다.
+/* 실습 묶음. 자바 문법·SQL 튜닝·장애 대응·ERP 조회가 여기에 등록된다. 메뉴, 실습 첫 화면, 탐색기, 이전·다음, 기록 옮기기가 모두 이 목록을 돈다.
    새 실습을 더하는 법: 파일을 하나 만들어 아래 모양으로 Labs.add를 부르고, build.mjs의 LAB_FILES에 파일 이름을 적는다.
      key      주소(#/key)와 저장 이름의 앞부분
      name, short, desc   화면 이름, 짧은 이름, 한 줄 설명
@@ -29,6 +29,6 @@ const Labs = (() => {
 const labTabs = key => h('div.langs.labs', { role: 'group', 'aria-label': '실습' }, Labs.list.map(l => h('button', { class: l.key === key ? 'on' : '', 'aria-pressed': String(l.key === key), onclick: () => location.hash = '#/' + l.key }, l.name)));
 function labPage() {
   header('lab');
-  put(app, h('div.page', {}, h('h1', {}, '실습'), h('p.lead', {}, '코딩테스트 밖의 실무 연습입니다.'),
+  put(app, h('div.page', {}, h('h1', {}, '실습'), h('p.lead', {}, '자바 문법 연습과, 코딩테스트 밖의 실무 연습입니다.'),
     h('div.cards', {}, Labs.list.map(l => h('div.card', {}, h('h3', {}, l.name), h('p', {}, l.desc), h('p.num', {}, l.progress()), h('button.main', { onclick: () => location.hash = '#/' + l.key }, '열기'))))));
 }

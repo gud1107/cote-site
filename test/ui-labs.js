@@ -1,5 +1,5 @@
 async (page) => {
-  // 실습 메뉴, 장애 대응, ERP 조회 화면 확인(웹판·회사용). python -m http.server 8399 --bind 127.0.0.1 --directory C:/project
+  // 실습 메뉴, 장애 대응, ERP 조회 화면 확인(웹판·회사용). python -m http.server 8399 --bind 127.0.0.1 --directory C:/project/옵시디언관리대상
   const log = [], B = 'http://127.0.0.1:8399/cote-site/dist/';
   page.on('pageerror', e => log.push('PAGEERROR ' + e.message));
   page.setDefaultTimeout(20000);
@@ -12,7 +12,7 @@ async (page) => {
     for (const n of ['web', 'company']) {
       await page.setViewportSize({ width: 1366, height: 850 });
       await page.goto(B + n + '/index.html'); await page.evaluate(() => localStorage.clear()); await page.goto('about:blank'); await page.goto(B + n + '/index.html'); await page.waitForSelector('table.list');
-      if (n === 'web') { await page.click('nav a[href="#/lab"]'); await page.waitForSelector('.cards'); eq('실습 카드', await page.locator('.card').count(), 3); await shot('l-lab'); await page.click('.card:has-text("장애 대응") button'); }
+      if (n === 'web') { await page.click('nav a[href="#/lab"]'); await page.waitForSelector('.cards'); eq('실습 카드', await page.locator('.card').count(), 4); await shot('l-lab'); await page.click('.card:has-text("장애 대응") button'); }
       else await page.click('.node:has-text("장애 대응")');
       await page.waitForSelector('text=하는 법'); eq(n + ' 장애 목록', await page.locator('table.list tr.row').count(), 5); await shot('l-inc-list-' + n);
       // 장애 하나를 끝까지

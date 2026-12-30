@@ -1,5 +1,5 @@
 async (page) => {
-  // 웹의 화면 모양 고르기. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project
+  // 웹의 화면 모양 고르기. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project/옵시디언관리대상
   const log = [], U = 'http://127.0.0.1:8399/cote-site/dist/web/index.html', reqs = [];
   page.on('pageerror', e => log.push('PAGEERROR ' + e.message)); page.on('request', r => reqs.push(r.url()));
   page.setDefaultTimeout(20000);

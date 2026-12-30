@@ -1,5 +1,5 @@
 async (page) => {
-  // 문제 설명·목록 묶음 열고 닫기 확인. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project
+  // 문제 설명·목록 묶음 열고 닫기 확인. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project/옵시디언관리대상
   const log = [], B = 'http://127.0.0.1:8399/cote-site/dist/';
   page.on('pageerror', e => log.push('PAGEERROR ' + e.message));
   page.setDefaultTimeout(20000);

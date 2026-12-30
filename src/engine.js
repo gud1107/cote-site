@@ -12,8 +12,14 @@
 
   // ------------------------------------------------------------ 저장소(이 브라우저 안)
   const get = (k, d) => { try { return JSON.parse(localStorage.getItem('cote.' + k)) ?? d; } catch { return d; } };
-  const set = (k, v) => localStorage.setItem('cote.' + k, JSON.stringify(v));
+  const set = (k, v) => { localStorage.setItem('cote.' + k, JSON.stringify(v)); window.account?.saved(k); };
   const now = () => { const d = new Date(), z = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}`; };
+  /* 값이 바뀌었는지 보는 53비트 표시(cyrb53) */
+  const mark = v => { const s = typeof v === 'string' ? v : JSON.stringify(v); let a = 0xdeadbeef, b = 0x41c6ce57; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); } a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909); return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36); };
+  const gzip = async s => new Uint8Array(await new Response(new Blob([s]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  const gunzip = async b => new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+  const b64 = z => { let s = ''; for (let i = 0; i < z.length; i += 8192) s += String.fromCharCode(...z.subarray(i, i + 8192)); return btoa(s); };
+  const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
   const record = r => set('records', [...get('records', []), { t: now(), ...r }]);
 
   // ------------------------------------------------------------ 워커
@@ -307,7 +313,7 @@
   };
 
   window.engine = {
-    sqlRun, differ,   // 실습(튜닝, ERP 조회)도 같은 채점기를 쓴다
+    sqlRun, differ, judge,   // 실습(튜닝, ERP 조회, 자바 문법)도 같은 채점기를 쓴다
     prepare: lang => lang === 'sql' ? sqlWorker() : prepare(),
     /* 다른 기기로 옮기기: 기록과 문제별 코드를 파일 하나로 */
     dump() {
@@ -315,28 +321,64 @@
       problems.forEach(p => { const c = get('code.' + p.id, null); if (c) codes[p.id] = c; });
       return JSON.stringify({ app: 'cote', at: now(), records: get('records', []), codes, fails: get('fails', []), wrong: get('wrong', {}), memo: get('memo', get('ide.memo', {})), labs: Labs.dump() });
     },
-    /* 기록은 합치고, 코드는 이 기기에 없는 문제만 채운다 */
+    /* 복사해서 옮기는 글: 사람이 읽을 한 줄 + COTE1.(gzip을 base64로).END. 잘리면 gzip 검사값이 안 맞아 풀리지 않는다 */
+    async pack() {
+      return `코테 기록 ${now().slice(0, 16)}\nCOTE1.${b64(await gzip(this.dump()))}.END\n`;
+    },
+    /* QR로 보낼 것. 마지막으로 보낸 뒤 새로 생겼거나 바뀐 것만 담는다(all이면 전부). marks는 다 보낸 뒤 markSent에 넘긴다 */
+    async packNew(all) {
+      const d = JSON.parse(this.dump()), sent = new Set(all ? [] : get('qr.sent', [])), marks = [];
+      const fresh = (...k) => { const m = mark(k.map(x => typeof x === 'string' ? x : JSON.stringify(x) ?? '').join('|')); marks.push(m); return !sent.has(m); };
+      const some = (name, o) => Object.fromEntries(Object.entries(o || {}).filter(([id, v]) => fresh(name, id, v)));
+      d.records = d.records.filter(r => fresh('r', r.t, r.type, r.id, r.exam));
+      d.fails = d.fails.filter(f => fresh('f', f.t, f.id, f.code));
+      // 문제를 열어 보기만 한 처음 코드는 보내지 않는다
+      d.codes = some('c', Object.fromEntries(Object.entries(d.codes).filter(([id, c]) => c !== byId[id].starter)));
+      d.wrong = some('w', d.wrong);
+      d.memo = some('m', d.memo);
+      d.labs = some('l', d.labs);
+      const count = o => Object.keys(o).length, any = d.records.length + d.fails.length + count(d.codes) + count(d.wrong) + count(d.memo) + count(d.labs);
+      return { marks, records: d.records.filter(r => r.type === 'submit').length, codes: count(d.codes), fails: d.fails.length, z: any ? await gzip(JSON.stringify(d)) : null };
+    },
+    markSent: marks => set('qr.sent', marks),
+    async unpackQr(z) {
+      try { return await gunzip(z); } catch { throw new Error('QR을 잘못 읽었습니다. 1번 QR부터 다시 찍어 주세요.'); }
+    },
+    async unpack(text) {
+      if (!text.includes('COTE1.')) return text.trim();   // 파일로 내보낸 것은 그대로 JSON이다
+      try {
+        return await gunzip(unb64(text.match(/COTE1\.([\w+/=\s>]+)\.END/)[1].replace(/[\s>]/g, '')));   // 옵시디언의 접힌 상자(>) 안에서 복사해도 된다
+      } catch { throw new Error('기록이 중간에 잘렸습니다. COTE1.부터 .END까지 통째로 다시 붙여 넣으세요.'); }
+    },
+    /* 기록은 합친다. 코드·메모·오답 원인은 이 기기에 없거나, 전에 받은 뒤 여기서 고치지 않은 것만 새것으로 바꾼다 */
     restore(text) {
       let d;
       try { d = JSON.parse(text); } catch { d = {}; }
-      if (d.app !== 'cote' || !Array.isArray(d.records)) throw new Error('이 사이트에서 내보낸 파일이 아닙니다.');
+      if (d.app !== 'cote' || !Array.isArray(d.records)) throw new Error('이 사이트에서 내보낸 기록이 아닙니다.');
       const mine = get('records', []), key = r => [r.t, r.type, r.id, r.exam].join('|'), have = new Set(mine.map(key));
       const add = d.records.filter(r => r && typeof r.t === 'string' && (r.type === 'exam' ? Array.isArray(r.results) && r.results.every(x => byId[x.id]) : byId[r.id]) && !have.has(key(r)));
       set('records', [...mine, ...add].sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0));
-      let codes = 0;
-      for (const [id, c] of Object.entries(d.codes || {})) if (byId[id] && typeof c === 'string' && get('code.' + id, null) == null) { set('code.' + id, c); codes++; }
-      // 틀린 이력은 합치고, 오답 원인과 메모는 이 기기에 없는 것만 채운다
+      const at = typeof d.at === 'string' ? d.at : '', came = get('came', {});   // came: 다른 기기에서 받은 값의 표시와 그때
+      const take = (k, have, v, empty) => {
+        const same = !empty && mark(have) === mark(v), c = came[k], ok = !same && (empty || (!!c && c.h === mark(have) && at > c.at));
+        if (ok || (same && !(c && c.at > at))) came[k] = { h: mark(v), at };
+        return ok ? 'new' : same ? 'same' : 'kept';
+      };
+      let codes = 0, kept = 0;
+      for (const [id, c] of Object.entries(d.codes || {})) if (byId[id] && typeof c === 'string') { const have = get('code.' + id, null), r = take('c|' + id, have, c, have == null || have === byId[id].starter); if (r === 'new') { set('code.' + id, c); codes++; } else if (r === 'kept') kept++; }
+      // 틀린 이력은 합친다
       const fk = f => [f.t, f.id, f.code].join('|'), old = get('fails', []), seen = new Set(old.map(fk));
       const fails = (Array.isArray(d.fails) ? d.fails : []).filter(f => f && byId[f.id] && ['t', 'code', 'kind', 'text', 'detail'].every(k => typeof f[k] === 'string') && !seen.has(fk(f)));
       if (fails.length) set('fails', [...old, ...fails].sort((a, b) => a.t < b.t ? -1 : a.t > b.t ? 1 : 0).slice(-300));
       const obj = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v).filter(([id]) => byId[id]) : [];
       const memo = get('memo', get('ide.memo', {})), wrong = get('wrong', {});
-      for (const [id, v] of obj(d.memo)) if (typeof v === 'string' && !(memo[id] || '').trim()) memo[id] = v;
-      for (const [id, v] of obj(d.wrong)) if (!wrong[id] && v && (!v.causes || Array.isArray(v.causes))) wrong[id] = v;
+      for (const [id, v] of obj(d.memo)) if (typeof v === 'string' && take('m|' + id, memo[id], v, !(memo[id] || '').trim()) === 'new') memo[id] = v;
+      for (const [id, v] of obj(d.wrong)) if (v && (!v.causes || Array.isArray(v.causes)) && take('w|' + id, wrong[id], v, !wrong[id]) === 'new') wrong[id] = v;
       Labs.restore(d.labs || { tune: d.tune });   // 12/26 낮에 내보낸 파일에는 tune만 따로 있다
       set('memo', memo);
       set('wrong', wrong);
-      return { records: add.length, codes, fails: fails.length };
+      set('came', came);
+      return { records: add.length, codes, kept, fails: fails.length };
     }
   };
 })();

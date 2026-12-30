@@ -118,7 +118,7 @@ async function tuneSolve(id) {
   put(app, h('div.solve', {}, h('div.mtabs', {}, tabs), panes, keys, h('div.bar', {}, h('button', { onclick: reset }, '초기화'), h('button', { onclick: () => help('hint') }, '힌트'), h('button', { onclick: () => help('answer') }, '정답·해설'), saved, h('span.gap'), runBtn, subBtn)));
   const cm = CodeMirror(editorBox, {
     value: first, mode: 'text/x-plsql', lineNumbers: true, indentUnit: 4, smartIndent: true, matchBrackets: true, autoCloseBrackets: true,
-    extraKeys: { Tab: c => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection('    ', 'end'), 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Enter': () => go(false), 'Ctrl-S': () => save() }
+    extraKeys: { ...Keys.map, 'Ctrl-F11': () => go(false), 'Shift-Ctrl-F11': () => go(true), Tab: c => c.somethingSelected() ? c.indentSelection('add') : c.replaceSelection('    ', 'end'), 'Shift-Tab': c => c.indentSelection('subtract'), 'Ctrl-Enter': () => go(false), 'Ctrl-S': () => save() }
   });
   page = { flush: async () => save(), cm, id, reset, fold, addTest: null, run: part => go(false, part), submit: () => go(true), hint: () => help('hint'), answer: () => help('answer'), wrong: null, busy: () => busy, dirty: () => cm.getValue() !== kept };
   left.style.width = '54%';   // 실행계획이 넓어서 다른 문제보다 넓게 시작한다

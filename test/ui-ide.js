@@ -1,5 +1,5 @@
 async (page) => {
-  // 회사용(IDE 모양) 확인. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project
+  // 회사용(IDE 모양) 확인. python -m http.server 8399 --bind 127.0.0.1 --directory C:/project/옵시디언관리대상
   const log = [], U = 'http://127.0.0.1:8399/cote-site/dist/company/index.html';
   page.on('pageerror', e => log.push('PAGEERROR ' + e.message));
   page.setDefaultTimeout(45000);

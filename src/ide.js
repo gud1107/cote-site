@@ -46,11 +46,19 @@ window.startIde = () => {
   const free = () => !exam.get() || location.hash !== '#/run';   // 시험 화면에서는 다른 화면으로 못 간다
   const edit = f => () => { f(page.cm); page.cm.focus(); };
   const near = d => () => { const t = Labs.of(location.hash), l = t ? t.items() : mine(), i = l.findIndex(p => p.id === location.hash.split('/')[2]); go((t ? `#/${t.key}/` : '#/p/') + l[(i + d + l.length) % l.length].id); };
+  /* 기록 화면이 그려진 뒤에 연다. 화면이 바뀔 때 열려 있던 창은 닫히기 때문이다 */
+  const onRecords = async f => {
+    if (location.hash !== '#/records') { go('#/records'); while (!document.querySelector('#app [data-records]')) await new Promise(r => setTimeout(r, 50)); }
+    f();
+  };
   const hasGrid = () => !!gridNow();
   const cmds = {
     save: { t: 'Save', key: 'Ctrl+S', ico: 'save', on: () => !!page, run: () => page.flush() },
     exp: { t: 'Export… (기록 내보내기)', on: free, run: () => exportFile() },
     imp: { t: 'Import… (기록 가져오기)', on: free, run: () => { go('#/records'); importFile(); } },
+    qr: { t: 'Send by QR (휴대폰으로 QR 보내기)', on: free, run: () => sendQr() },
+    cp: { t: 'Copy Records (기록 복사)', on: free, run: () => copyRecords() },
+    paste: { t: 'Paste Records (기록 붙여넣기)', on: free, run: () => onRecords(pasteRecords) },
     undo: { t: 'Undo', key: 'Ctrl+Z', on: () => !!page, run: edit(c => c.undo()), native: true },
     redo: { t: 'Redo', key: 'Ctrl+Y', on: () => !!page, run: edit(c => c.redo()), native: true },
     all: { t: 'Select All', key: 'Ctrl+A', on: () => !!page, run: edit(c => c.execCommand('selectAll')), native: true },
@@ -58,15 +66,15 @@ window.startIde = () => {
     reset: { t: 'Restore… (처음 코드로)', ico: 'reset', on: solving, run: () => page.reset() },
     comment: { t: 'Toggle Comment', key: 'Ctrl+/', on: () => !!page, run: edit(c => c.toggleComment()) },
     indent: { t: 'Correct Indentation', key: 'Ctrl+I', on: () => !!page, run: edit(c => c.execCommand('indentAuto')) },
-    format: { t: 'Format (들여쓰기 전체 정리)', key: 'Ctrl+Shift+F', on: () => !!page, run: edit(c => c.operation(() => { for (let i = 0; i < c.lineCount(); i++) c.indentLine(i, 'smart'); })) },
-    up: { t: 'Move Lines Up', key: 'Alt+ArrowUp', on: () => !!page, run: edit(c => move(c, -1)) },
-    down: { t: 'Move Lines Down', key: 'Alt+ArrowDown', on: () => !!page, run: edit(c => move(c, 1)) },
-    copy: { t: 'Copy Lines Down', key: 'Ctrl+Alt+ArrowDown', on: () => !!page, run: edit(copyDown) },
+    format: { t: 'Format (들여쓰기 전체 정리)', key: 'Ctrl+Shift+F', on: () => !!page, run: edit(Keys.format) },
+    up: { t: 'Move Lines Up', key: 'Alt+ArrowUp', on: () => !!page, run: edit(c => Keys.move(c, -1)) },
+    down: { t: 'Move Lines Down', key: 'Alt+ArrowDown', on: () => !!page, run: edit(c => Keys.move(c, 1)) },
+    copy: { t: 'Copy Lines Down', key: 'Ctrl+Alt+ArrowDown', on: () => !!page, run: edit(c => Keys.copy(c, 1)) },
     line: { t: 'Go to Line…', key: 'Ctrl+L', on: () => !!page, run: gotoLine },
     prev: { t: 'Previous (이전 문제)', on: free, run: near(-1) },
     next: { t: 'Next (다음 문제)', on: free, run: near(1) },
     list: { t: '문제 목록', on: free, run: () => go('#/') },
-    lab: { t: '실습 (튜닝·장애·ERP)', on: free, run: () => go('#/lab') },
+    lab: { t: '실습 (문법·튜닝·장애·ERP)', on: free, run: () => go('#/lab') },
     exam: { t: '시험', on: free, run: () => go('#/exam') },
     wrong: { t: '오답노트', on: free, run: () => go('#/wrong') },
     note: { t: '이 문제의 오답노트·틀린 이력…', key: 'Ctrl+Alt+W', ico: 'note', on: () => !!page?.wrong, run: () => page.wrong() },
@@ -105,7 +113,7 @@ window.startIde = () => {
   Object.assign(cmds.redo, { ico: 'redo' });
   const keyOf = c => gold ? c.gkey ?? c.key : c.key;
   const JAVA_MENU = {
-    File: ['save', 0, 'share', 0, 'imp', 'exp'],
+    File: ['save', 0, 'share', 0, 'qr', 'cp', 'paste', 0, 'imp', 'exp'],
     Edit: ['undo', 'redo', 0, 'all', 'del', 0, 'find', 0, 'reset'],
     Source: ['comment', 'indent', 'format', 0, 'up', 'down', 'copy'],
     Navigate: ['line', 0, 'prev', 'next', 0, 'list', 'lab', 'exam', 'wrong', 'records'],
@@ -114,7 +122,7 @@ window.startIde = () => {
     Help: ['hint', 'answer', 0, 'keys']
   };
   const SQL_MENU = {
-    File: ['save', 0, 'share', 0, 'imp', 'exp'],
+    File: ['save', 0, 'share', 0, 'qr', 'cp', 'paste', 0, 'imp', 'exp'],
     Edit: ['undo', 'redo', 0, 'all', 'del', 'comment', 0, 'find', 0, 'reset'],
     Script: ['script', 'one', 'desc', 0, 'grade', 'note', 0, 'timer', 'timer1', 'timer0', 0, 'end'],
     Results: ['titles', 'withTitles', 'rows', 0, 'csv'],
@@ -128,24 +136,6 @@ window.startIde = () => {
   const keyText = k => k.replace('ArrowUp', '↑').replace('ArrowDown', '↓');
   function exec(k) { closeMenu(); if (cmds[k].on()) cmds[k].run(); }
 
-  function move(c, d) {
-    const s = c.listSelections()[0], a = s.from().line, b = s.to().line;
-    if (d < 0 ? a === 0 : b === c.lastLine()) return;
-    const lines = []; for (let i = a; i <= b; i++) lines.push(c.getLine(i));
-    c.operation(() => {
-      if (d < 0) c.replaceRange([...lines, c.getLine(a - 1)].join('\n'), { line: a - 1, ch: 0 }, { line: b });
-      else c.replaceRange([c.getLine(b + 1), ...lines].join('\n'), { line: a, ch: 0 }, { line: b + 1 });
-      c.setSelection({ line: s.anchor.line + d, ch: s.anchor.ch }, { line: s.head.line + d, ch: s.head.ch });
-    });
-  }
-  function copyDown(c) {
-    const s = c.listSelections()[0], a = s.from().line, b = s.to().line, n = b - a + 1;
-    const lines = []; for (let i = a; i <= b; i++) lines.push(c.getLine(i));
-    c.operation(() => {
-      c.replaceRange('\n' + lines.join('\n'), { line: b });
-      c.setSelection({ line: s.anchor.line + n, ch: s.anchor.ch }, { line: s.head.line + n, ch: s.head.ch });
-    });
-  }
   // ---------------------------------------------------------------- 골든: 현재 문장과 결과 표
   /* 고른 글자가 있으면 그것만, 없으면 커서가 있는 문장만. 앞을 빈칸으로 채워 에러 줄 번호를 맞춘다 */
   function here(c) {
@@ -250,7 +240,8 @@ window.startIde = () => {
     i.focus();
   }
   function showKeys() {
-    const d = dialog('단축키', h('table.list', {}, h('tbody', {}, [...new Set(Object.values(menus()).flat())].filter(k => k && keyOf(cmds[k])).map(k => h('tr', {}, h('td', {}, cmds[k].t), h('td.num', {}, keyText(keyOf(cmds[k]))))),
+    const shown = [...new Set(Object.values(menus()).flat())].filter(k => k && keyOf(cmds[k])).map(k => [cmds[k].t, keyText(keyOf(cmds[k]))]);
+    const d = dialog('단축키', h('table.list', {}, h('tbody', {}, shown.map(([t, k]) => h('tr', {}, h('td', {}, t), h('td.num', {}, k))), Keys.table(shown.map(x => x[1])).map(([k, t]) => h('tr', {}, h('td', {}, t), h('td.num', {}, k))),
       h('tr', {}, h('td', {}, '전체 화면 (브라우저 기능)'), h('td.num', {}, 'F11')))), h('div.foot', {}, h('button.main', { onclick: () => d.close() }, 'OK')));
     d.classList.add('small');
   }

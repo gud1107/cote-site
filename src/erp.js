@@ -61,7 +61,7 @@ function erpAsk() {
     const rows = h('div', { 'aria-live': 'polite' }), ed = h('div.sqlbox');
     add(out, [rows, a.read.length > 0 && [h('h3', {}, '이렇게 읽었습니다'), h('table.io', {}, h('tbody', {}, a.read.map(([k, v]) => h('tr', {}, h('th', {}, k), h('td', {}, v)))))],
       h('h3', {}, '만든 SQL'), ed, h('div.filters', {}, h('button', { onclick: () => show() }, '고친 SQL 실행'), h('button', { onclick: () => keep() }, '이 질문을 평가에 추가'))]);
-    const cm = CodeMirror(ed, { value: a.sql, mode: 'text/x-plsql', lineNumbers: true, viewportMargin: Infinity, matchBrackets: true, extraKeys: { 'Ctrl-Enter': () => show(), Tab: false, 'Shift-Tab': false } });
+    const cm = CodeMirror(ed, { value: a.sql, mode: 'text/x-plsql', lineNumbers: true, viewportMargin: Infinity, matchBrackets: true, extraKeys: { ...Keys.map, 'Ctrl-Enter': () => show(), Tab: false, 'Shift-Tab': false } });
     show();
     async function show() {
       put(rows, h('p.dim', {}, '조회하는 중입니다…'));
